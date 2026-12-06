@@ -1,198 +1,152 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import {
-  Typography,
-  Container,
-  Stack,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TablePagination,
-  CircularProgress,
-  Tooltip,
-  IconButton,
-} from "@mui/material"
-
-import moment from "moment"
-import { useDispatch } from "react-redux"
-import { Download, Science } from "@/assets/icons"
+import { useState } from "react"
 import Link from "next/link"
-import { showToast } from "@/store/toastSlice"
-import { getPatients } from "@/services/admin"
-import { getPatientReports } from "@/services/doctors/patientService"
-import { handleApiError } from "@/services/apiErrorHandler"
-import { PatientRecord } from "@/types/api"
-import { AppDispatch } from "@/store/store"
-
-interface PatientsResponse {
-  details: PatientRecord[]
-  extra: { totalItems: number }
-}
-
-const tableHead = [
-  "Patient ID",
-  "Name",
-  "Email",
-  "Phone Number",
-  "Gender",
-  "Age",
-  "Create At",
-  "Actions",
-]
+import { Box, IconButton, Stack, Alert, Tooltip, Snackbar } from "@mui/material"
+import { alpha } from "@mui/material/styles"
+import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined"
+import ScienceOutlinedIcon from "@mui/icons-material/ScienceOutlined"
+import PageHeader from "@/components/ui/PageHeader"
+import DataTable, { type DataTableColumn } from "@/components/ui/DataTable"
+import PatientFilters from "@/components/patients/PatientFilters"
+import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import {
+  useGetAllPatientsQuery,
+  useDownloadPatientReportsMutation,
+} from "@/features/patient/patientApi"
+import type { Patient } from "@/features/patient/types"
+import { useClampPageToTotal } from "@/hooks/useClampPageToTotal"
 
 const DoctorPatientsPage = () => {
-  const dispatch = useDispatch<AppDispatch>()
-  const [page, setPage] = useState(0)
-  const [rowsPerPage, setRowsPerPage] = useState(10)
-  const [loading, setLoading] = useState(true)
-  const [patients, setPatients] = useState<PatientsResponse | null>(null)
+  const [searchInput, setSearchInput] = useState("")
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(10)
+  const debouncedSearch = useDebouncedValue(searchInput, 400)
 
-  const fetchPatients = async (): Promise<void> => {
-    setLoading(true)
-    try {
-      const data = await getPatients({
-        page: page + 1,
-        perPage: rowsPerPage,
-      })
-      setPatients(data?.response as PatientsResponse)
-    } catch (error) {
-      handleApiError(error, dispatch)
-    } finally {
-      setLoading(false)
-    }
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value)
+    setPage(1)
   }
 
-  const getReports = async (id: string): Promise<void> => {
-    setLoading(true)
+  const { data, isFetching, isError } = useGetAllPatientsQuery({
+    search: debouncedSearch,
+    page,
+    perPage,
+  })
+
+  useClampPageToTotal(page, data?.meta.totalPages, setPage)
+
+  const [downloadReports, { isLoading: isDownloading }] = useDownloadPatientReportsMutation()
+
+  const handleDownloadReports = async (patient: Patient) => {
     try {
-      const data = await getPatientReports(id)
-      dispatch(showToast({ message: data.message, type: "success" }))
-      const pdfUrl = data?.response?.details
-      if (Array.isArray(pdfUrl) && pdfUrl.length > 0) {
-        window.open(pdfUrl[0]?.report_url, "_blank")
+      const { reports } = await downloadReports(patient.id).unwrap()
+      if (reports.length > 0 && reports[0]?.report_url) {
+        window.open(reports[0].report_url, "_blank")
       }
-    } catch (error) {
-      handleApiError(error, dispatch)
-    } finally {
-      setLoading(false)
-    }
+    } catch (err) {}
   }
 
-  const handleChangePage = (_: unknown, newPage: number): void => {
-    setPage(newPage)
-  }
+  const patientColumns: DataTableColumn<Patient>[] = [
+    {
+      key: "patient_id",
+      label: "Patient ID",
+      render: (patient) => patient.patient_id,
+    },
+    {
+      key: "name",
+      label: "Name",
+      render: (patient) => patient.name,
+    },
+    {
+      key: "age",
+      label: "Age",
+      render: (patient) => patient.age,
+    },
+    {
+      key: "gender",
+      label: "Gender",
+      render: (patient) => patient.gender.charAt(0).toUpperCase() + patient.gender.slice(1),
+    },
+    {
+      key: "phone",
+      label: "Phone",
+      render: (patient) => patient.phone_no,
+    },
+    {
+      key: "actions",
+      label: "",
+      align: "right",
+      render: (patient) => (
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          <Tooltip title="Download reports">
+            <IconButton
+              size="small"
+              disabled={isDownloading}
+              onClick={() => handleDownloadReports(patient)}
+              sx={(theme) => ({
+                bgcolor: alpha(theme.palette.primary.main, 0.1),
+                color: theme.palette.primary.main,
+                "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.2) },
+              })}
+            >
+              <FileDownloadOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
 
-  const handleChangeRowsPerPage = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    setRowsPerPage(parseInt(event.target.value, 10))
-    setPage(0)
-  }
-
-  useEffect(() => {
-    fetchPatients()
-  }, [page, rowsPerPage])
+          <Tooltip title="Classify patient">
+            <IconButton
+              component={Link}
+              href={`/doctor/patients/${patient.id}/classify`}
+              size="small"
+              sx={(theme) => ({
+                bgcolor: alpha(theme.palette.success.main, 0.1),
+                color: theme.palette.success.main,
+                "&:hover": { bgcolor: alpha(theme.palette.success.main, 0.2) },
+              })}
+            >
+              <ScienceOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+      ),
+    },
+  ]
 
   return (
-    <Container>
-      <Stack justifyContent="space-between" alignItems="center" direction="row">
-        <Typography variant="h4" fontWeight="bold">
-          Patients
-        </Typography>
-      </Stack>
+    <Box>
+      <PageHeader title="Patients" subtitle="Your assigned patients" />
 
-      <Paper
-        sx={{
-          width: "100%",
-          overflow: "hidden",
-          boxShadow: "none",
-          marginTop: 4,
-          border: "1px solid lightgray",
+      <PatientFilters
+        search={searchInput}
+        onSearchChange={handleSearchChange}
+        showDoctorFilter={false}
+      />
+
+      {isError && (
+        <Alert severity="error" sx={{ mb: 2.5 }}>
+          Couldn&apos;t load patients. Please try again.
+        </Alert>
+      )}
+
+      <DataTable
+        columns={patientColumns}
+        rows={data?.patients ?? []}
+        rowKey={(patient) => patient.id}
+        isLoading={isFetching}
+        emptyMessage="No patients found"
+        pagination={{
+          page,
+          perPage,
+          totalItems: data?.meta.totalItems ?? 0,
+          onPageChange: setPage,
+          onPerPageChange: (newPerPage) => {
+            setPerPage(newPerPage)
+            setPage(1)
+          },
         }}
-      >
-        <TableContainer sx={{ height: "calc(100vh - 240px)" }}>
-          <Table stickyHeader>
-            <TableHead>
-              <TableRow>
-                {tableHead.map((head, index) => (
-                  <TableCell key={head}>{head}</TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <CircularProgress />
-                  </TableCell>
-                </TableRow>
-              ) : patients?.details?.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <Typography variant="body1" color="textSecondary">
-                      No Patients found.
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                patients?.details?.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>{row.patient_id}</TableCell>
-                    <TableCell>{row.name}</TableCell>
-                    <TableCell>{row.email || "N/A"}</TableCell>
-                    <TableCell>{row.phone_no}</TableCell>
-                    <TableCell>{row.gender}</TableCell>
-                    <TableCell>{row.age}</TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      {moment(row.created_at).format("DD-MM-YYYY")}
-                    </TableCell>
-                    <TableCell>
-                      <Stack direction="row" spacing={1}>
-                        <Tooltip title="Classify" arrow>
-                          <Link href={`patients/classify/${row.id}`}>
-                            <IconButton>
-                              <Science />
-                            </IconButton>
-                          </Link>
-                        </Tooltip>
-                        <Tooltip title="Download all reports" arrow>
-                          <IconButton
-                            onClick={() => getReports(row.id)}
-                            sx={{
-                              backgroundColor: "secondary.light",
-                              "&:hover": {
-                                backgroundColor: "primary.light",
-                                color: "white",
-                              },
-                            }}
-                          >
-                            <Download />
-                          </IconButton>
-                        </Tooltip>
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-
-        {/* Pagination section */}
-        <TablePagination
-          rowsPerPageOptions={[5, 10, 20]}
-          component="div"
-          count={patients?.extra?.totalItems ?? 0}
-          rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={handleChangePage}
-          onRowsPerPageChange={handleChangeRowsPerPage}
-        />
-      </Paper>
-    </Container>
+      />
+    </Box>
   )
 }
 

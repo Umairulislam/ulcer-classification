@@ -1,16 +1,19 @@
+import { api } from "@/services/api"
 import { configureStore } from "@reduxjs/toolkit"
-import userReducer from "./userSlice"
-import toastReducer from "./toastSlice"
+import { setupListeners } from "@reduxjs/toolkit/query"
+import authReducer from "@/features/auth/authSlice"
+import toastReducer from "@/features/toast/toastSlice"
 
-const store = configureStore({
+export const store = configureStore({
   reducer: {
-    user: userReducer,
+    [api.reducerPath]: api.reducer,
+    auth: authReducer,
     toast: toastReducer,
   },
+  middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(api.middleware),
 })
 
-// Infer types directly from store — no manual typing needed
 export type RootState = ReturnType<typeof store.getState>
 export type AppDispatch = typeof store.dispatch
 
-export default store
+setupListeners(store.dispatch)

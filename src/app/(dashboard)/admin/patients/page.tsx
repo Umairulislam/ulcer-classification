@@ -1,246 +1,188 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import {
-  Typography,
-  Container,
-  Stack,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TablePagination,
-  IconButton,
-  Tooltip,
-  CircularProgress,
-  Grid,
-  TextField,
-  Autocomplete,
-} from "@mui/material"
+import { useState } from "react"
 import Link from "next/link"
-import { Edit, Delete, Add } from "@/assets/icons"
-import { CustomButton, AlertDialog } from "@/components"
-import moment from "moment"
-import { useDispatch } from "react-redux"
-import { showToast } from "@/store/toastSlice"
-import { deletePatient, getDoctors, getPatients } from "@/services/admin"
-import { AppDispatch } from "@/store/store"
-import { PatientRecord, UserRecord } from "@/types/api"
-import { handleApiError } from "@/services/apiErrorHandler"
-
-interface PatientsResponse {
-  details: PatientRecord[]
-  extra: { totalItems: number }
-}
-
-const tableHead = ["Name", "Email", "Gender", "Age", "Phone Number", "Create At", "Actions"]
+import { Box, Button, IconButton, Stack, Alert } from "@mui/material"
+import { alpha } from "@mui/material/styles"
+import AddIcon from "@mui/icons-material/Add"
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
+import PageHeader from "@/components/ui/PageHeader"
+import DataTable, { type DataTableColumn } from "@/components/ui/DataTable"
+import ConfirmDialog from "@/components/ui/ConfirmDialog"
+import PatientFilters from "@/components/patients/PatientFilters"
+import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { useGetAllPatientsQuery, useDeletePatientMutation } from "@/features/patient/patientApi"
+import type { Patient } from "@/features/patient/types"
+import { useClampPageToTotal } from "@/hooks/useClampPageToTotal"
 
 const PatientsPage = () => {
-  const dispatch = useDispatch<AppDispatch>()
-  const [page, setPage] = useState(0)
-  const [rowsPerPage, setRowsPerPage] = useState(10)
-  const [loading, setLoading] = useState(true)
-  const [patients, setPatients] = useState<PatientsResponse | null>(null)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null)
-  const [searchQuery, setSearchQuery] = useState("")
-  const [filterDoctor, setFilterDoctor] = useState<UserRecord | null>(null)
-  const [doctors, setDoctors] = useState<UserRecord[]>([])
+  const [searchInput, setSearchInput] = useState("")
+  const [doctorId, setDoctorId] = useState("all")
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(10)
 
-  const fetchPatients = async (): Promise<void> => {
-    setLoading(true)
+  const [patientToDelete, setPatientToDelete] = useState<Patient | null>(null)
+
+  const debouncedSearch = useDebouncedValue(searchInput, 400)
+
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value)
+    setPage(1)
+  }
+
+  const handleDoctorChange = (value: string) => {
+    setDoctorId(value)
+    setPage(1)
+  }
+
+  const { data, isFetching, isError } = useGetAllPatientsQuery({
+    search: debouncedSearch,
+    doctor_id: doctorId,
+    page,
+    perPage,
+  })
+
+  useClampPageToTotal(page, data?.meta.totalPages, setPage)
+
+  const [deletePatient, { isLoading: isDeleting }] = useDeletePatientMutation()
+
+  const handleDeleteConfirm = async () => {
+    if (!patientToDelete) return
     try {
-      const data = await getPatients({
-        page: page + 1,
-        perPage: rowsPerPage,
-        search: searchQuery,
-        doctor_id: filterDoctor?.id,
-      })
-      setPatients(data?.response as PatientsResponse)
-    } catch (error) {
-      console.log(error)
+      await deletePatient(patientToDelete.id).unwrap()
+    } catch {
     } finally {
-      setLoading(false)
+      setPatientToDelete(null)
     }
   }
 
-  const fetchDoctors = async (): Promise<void> => {
-    try {
-      const data = await getDoctors({ page: 1, perPage: 100 })
-      setDoctors(data?.response?.details)
-    } catch (error) {
-      console.log("Error fetching doctor", error)
-    }
-  }
-
-  const handleConfirmDelete = async (): Promise<void> => {
-    if (!selectedPatient) return
-    try {
-      const data = await deletePatient(selectedPatient.id)
-      dispatch(showToast({ message: data?.message, type: "success" }))
-      fetchPatients()
-    } catch (error) {
-      handleApiError(error, dispatch)
-    } finally {
-      setDialogOpen(false)
-      setSelectedPatient(null)
-    }
-  }
-
-  const handleChangePage = (_: unknown, newPage: number): void => {
-    setPage(newPage)
-  }
-
-  const handleChangeRowsPerPage = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    setRowsPerPage(parseInt(event.target.value, 10))
-    setPage(0)
-  }
-
-  const handleDeleteClick = (patient: PatientRecord): void => {
-    setSelectedPatient(patient)
-    setDialogOpen(true)
-  }
-
-  useEffect(() => {
-    fetchDoctors()
-  }, [])
-
-  useEffect(() => {
-    const handler = setTimeout(fetchPatients, 500)
-    return () => {
-      clearTimeout(handler)
-    }
-  }, [page, rowsPerPage, searchQuery, filterDoctor])
+  const patientColumns: DataTableColumn<Patient>[] = [
+    {
+      key: "patient_id",
+      label: "Patient ID",
+      render: (patient) => patient.patient_id,
+    },
+    {
+      key: "name",
+      label: "Name",
+      render: (patient) => patient.name,
+    },
+    {
+      key: "age",
+      label: "Age",
+      render: (patient) => patient.age,
+    },
+    {
+      key: "gender",
+      label: "Gender",
+      render: (patient) => patient.gender.charAt(0).toUpperCase() + patient.gender.slice(1),
+    },
+    {
+      key: "phone",
+      label: "Phone",
+      render: (patient) => patient.phone_no,
+    },
+    {
+      key: "doctor",
+      label: "Assigned Doctor",
+      render: (patient) => `Dr. ${patient.user.first_name} ${patient.user.last_name}`,
+    },
+    {
+      key: "actions",
+      label: "",
+      align: "right",
+      render: (patient) => (
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          <IconButton
+            component={Link}
+            href={`/admin/patients/${patient.id}/edit`}
+            aria-label={`Edit ${patient.name}`}
+            size="small"
+            sx={(theme) => ({
+              bgcolor: alpha(theme.palette.primary.main, 0.1),
+              color: theme.palette.primary.main,
+              "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.2) },
+            })}
+          >
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+          <IconButton
+            size="small"
+            aria-label={`Delete ${patient.name}`}
+            onClick={() => setPatientToDelete(patient)}
+            sx={(theme) => ({
+              bgcolor: alpha(theme.palette.error.main, 0.1),
+              color: theme.palette.error.main,
+              "&:hover": { bgcolor: alpha(theme.palette.error.main, 0.2) },
+            })}
+          >
+            <DeleteOutlineIcon fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ]
 
   return (
-    <Container>
-      <Stack justifyContent="space-between" alignItems="center" direction="row">
-        <Typography variant="h4" fontWeight="bold">
-          Patients
-        </Typography>
-        <Link href="/admin/patients/create">
-          <CustomButton text="Add Patient" icon={Add} />
-        </Link>
-      </Stack>
-
-      <Grid container spacing={2} mt={2} justifyContent="flex-start" alignItems="flex-start">
-        <TextField
-          label="Search patient"
-          variant="outlined"
-          size="small"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
-        <Autocomplete
-          size="small"
-          sx={{ minWidth: 210 }}
-          options={doctors}
-          getOptionLabel={(option) => `${option.first_name} ${option.last_name}`}
-          value={filterDoctor}
-          onChange={(_: unknown, value: UserRecord | null) => setFilterDoctor(value)}
-          renderInput={(params) => <TextField {...params} label="Select Doctor" />}
-        />
-      </Grid>
-
-      <Paper
-        sx={{
-          width: "100%",
-          overflow: "hidden",
-          boxShadow: "none",
-          marginTop: 4,
-          border: "1px solid lightgray",
-        }}
-      >
-        <TableContainer sx={{ height: "calc(100vh - 300px)" }}>
-          <Table stickyHeader>
-            <TableHead>
-              <TableRow>
-                {tableHead.map((head) => (
-                  <TableCell key={head}>{head}</TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <CircularProgress />
-                  </TableCell>
-                </TableRow>
-              ) : patients?.details?.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <Typography variant="body1" color="textSecondary">
-                      No Patients found.
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                patients?.details?.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>{row.name}</TableCell>
-                    <TableCell>{row.email || "N/A"}</TableCell>
-                    <TableCell>{row.gender}</TableCell>
-                    <TableCell>{row.age}</TableCell>
-                    <TableCell>{row.phone_no}</TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      {moment(row.created_at).format("DD-MM-YYYY")}
-                    </TableCell>
-                    <TableCell>
-                      <Stack direction="row" spacing={1}>
-                        <Tooltip title="Edit" arrow>
-                          <Link href={`patients/update/${row.id}`}>
-                            <IconButton
-                              sx={{
-                                backgroundColor: "secondary.light",
-                                "&:hover": {
-                                  backgroundColor: "primary.light",
-                                  color: "white",
-                                },
-                              }}
-                            >
-                              <Edit />
-                            </IconButton>
-                          </Link>
-                        </Tooltip>
-                        <Tooltip title="Delete" arrow>
-                          <IconButton onClick={() => handleDeleteClick(row)}>
-                            <Delete />
-                          </IconButton>
-                        </Tooltip>
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-
-        {/* Pagination section */}
-        <TablePagination
-          rowsPerPageOptions={[5, 10, 20]}
-          component="div"
-          count={patients?.extra?.totalItems ?? 0}
-          rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={handleChangePage}
-          onRowsPerPageChange={handleChangeRowsPerPage}
-        />
-      </Paper>
-
-      {/* Alert Dialog */}
-      <AlertDialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        onConfirm={handleConfirmDelete}
-        title="Delete Patient"
-        content={`Are you sure you want to delete ${selectedPatient?.name} ?`}
+    <Box>
+      <PageHeader
+        title="Patients"
+        subtitle="Manage your patients"
+        actions={
+          <Button
+            component={Link}
+            href="/admin/patients/create"
+            variant="contained"
+            startIcon={<AddIcon />}
+          >
+            Add Patient
+          </Button>
+        }
       />
-    </Container>
+
+      <PatientFilters
+        search={searchInput}
+        onSearchChange={handleSearchChange}
+        doctorId={doctorId}
+        onDoctorIdChange={handleDoctorChange}
+      />
+
+      {isError && (
+        <Alert severity="error" sx={{ mb: 2.5 }}>
+          Couldn&apos;t load patients. Please try again.
+        </Alert>
+      )}
+
+      <DataTable
+        columns={patientColumns}
+        rows={data?.patients ?? []}
+        rowKey={(patient) => patient.id}
+        isLoading={isFetching}
+        emptyMessage="No patients found"
+        pagination={{
+          page,
+          perPage,
+          totalItems: data?.meta.totalItems ?? 0,
+          onPageChange: setPage,
+          onPerPageChange: (newPerPage) => {
+            setPerPage(newPerPage)
+            setPage(1)
+          },
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!patientToDelete}
+        title={`Delete ${patientToDelete?.name ?? "this patient"}?`}
+        description="This will permanently remove this patient and their records. This cannot be undone."
+        confirmLabel="Delete"
+        confirmColor="error"
+        isLoading={isDeleting}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setPatientToDelete(null)}
+      />
+    </Box>
   )
 }
 

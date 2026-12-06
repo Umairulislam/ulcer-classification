@@ -1,265 +1,253 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import {
-  Typography,
-  Container,
-  Stack,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TablePagination,
-  IconButton,
-  Tooltip,
-  CircularProgress,
-  Grid,
-  TextField,
-  FormControl,
-  Select,
-  InputLabel,
-  MenuItem,
-  Switch,
-  SelectChangeEvent,
-} from "@mui/material"
+import { useState } from "react"
 import Link from "next/link"
-import { Edit, Delete, Add } from "@/assets/icons"
-import { CustomButton, AlertDialog } from "@/components"
-import moment from "moment"
-import { useDispatch } from "react-redux"
-import { showToast } from "@/store/toastSlice"
-import { deleteDoctor, getDoctors, toggleDoctorStatus } from "@/services/admin"
-import { handleApiError } from "@/services/apiErrorHandler"
-import { AppDispatch } from "@/store/store"
-import { UserRecord } from "@/types/api"
+import { alpha } from "@mui/material/styles"
+import { Box, Button, IconButton, Avatar, Stack, Switch, Typography, Alert } from "@mui/material"
+import AddIcon from "@mui/icons-material/Add"
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined"
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
+import PageHeader from "@/components/ui/PageHeader"
+import DataTable, { type DataTableColumn } from "@/components/ui/DataTable"
+import ConfirmDialog from "@/components/ui/ConfirmDialog"
+import DoctorFilters from "./DoctorFilters"
+import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import {
+  useGetAllDoctorsQuery,
+  useUpdateDoctorStatusMutation,
+  useDeleteDoctorMutation,
+} from "@/features/doctor/doctorApi"
+import type { Doctor, DoctorStatus } from "@/features/doctor/types"
+import { useClampPageToTotal } from "@/hooks/useClampPageToTotal"
 
-interface DoctorsResponse {
-  details: UserRecord[]
-  extra: { totalItems: number }
-}
+type ConfirmAction = { type: "deactivate"; doctor: Doctor } | { type: "delete"; doctor: Doctor }
 
-const tableHead = [
-  "First Name",
-  "Last Name",
-  "Email",
-  "Phone Number",
-  "Create At",
-  "Status",
-  "Actions",
-]
+const DoctorsPage = () => {
+  const [searchInput, setSearchInput] = useState("")
+  const [status, setStatus] = useState<DoctorStatus | "all">("all")
+  const [page, setPage] = useState(1)
+  const [perPage, setPerPage] = useState(10)
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
+  const [pendingDoctorId, setPendingDoctorId] = useState<string | null>(null)
 
-const page = () => {
-  const dispatch = useDispatch<AppDispatch>()
-  const [page, setPage] = useState(0)
-  const [rowsPerPage, setRowsPerPage] = useState(10)
-  const [loading, setLoading] = useState(true)
-  const [doctors, setDoctors] = useState<DoctorsResponse | null>(null)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [selectedDoctor, setSelectedDoctor] = useState<UserRecord | null>(null)
-  const [searchQuery, setSearchQuery] = useState("")
-  const [filterStatus, setFilterStatus] = useState("all")
+  const debouncedSearch = useDebouncedValue(searchInput, 400)
 
-  const fetchDoctors = async (): Promise<void> => {
-    setLoading(true)
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value)
+    setPage(1)
+  }
+
+  const handleStatusChange = (value: DoctorStatus | "all") => {
+    setStatus(value)
+    setPage(1)
+  }
+
+  const { data, isFetching, isError } = useGetAllDoctorsQuery({
+    search: debouncedSearch,
+    status,
+    page,
+    perPage,
+  })
+
+  useClampPageToTotal(page, data?.meta.totalPages, setPage)
+
+  const [updateDoctorStatus, { isLoading: isStatusUpdating }] = useUpdateDoctorStatusMutation()
+  const [deleteDoctor, { isLoading: isDeleting }] = useDeleteDoctorMutation()
+
+  const handleToggleStatus = async (doctor: Doctor, nextChecked: boolean) => {
+    if (!nextChecked) {
+      setConfirmAction({ type: "deactivate", doctor })
+      return
+    }
+    setPendingDoctorId(doctor.id)
     try {
-      const data = await getDoctors({
-        page: page + 1,
-        perPage: rowsPerPage,
-        search: searchQuery,
-        status: filterStatus,
-      })
-      setDoctors(data?.response as DoctorsResponse)
-    } catch (error) {
-      console.log(error)
+      await updateDoctorStatus({ id: doctor.id, status: "active" }).unwrap()
+    } catch {
     } finally {
-      setLoading(false)
+      setPendingDoctorId(null)
     }
   }
 
-  const handleConfirmDelete = async (): Promise<void> => {
-    if (!selectedDoctor) return
+  const handleDeleteClick = (doctor: Doctor) => {
+    setConfirmAction({ type: "delete", doctor })
+  }
+
+  const handleConfirm = async () => {
+    if (!confirmAction) return
+    const { type, doctor } = confirmAction
+
+    setPendingDoctorId(doctor.id)
     try {
-      const data = await deleteDoctor(selectedDoctor.id)
-      dispatch(showToast({ message: data?.message, type: "success" }))
-      fetchDoctors()
-    } catch (error) {
-      handleApiError(error, dispatch)
+      if (type === "deactivate") {
+        await updateDoctorStatus({ id: doctor.id, status: "deactive" }).unwrap()
+      } else {
+        await deleteDoctor(doctor.id).unwrap()
+      }
+    } catch {
+      // TODO: surface via toast once a toast/snackbar system exists
     } finally {
-      setDialogOpen(false)
-      setSelectedDoctor(null)
+      setPendingDoctorId(null)
+      setConfirmAction(null)
     }
   }
 
-  const handleToggleStatus = async (doctor: UserRecord): Promise<void> => {
-    setLoading(true)
-    try {
-      const data = await toggleDoctorStatus(doctor.id, doctor.status)
-      dispatch(showToast({ message: data.message, type: "success" }))
-      fetchDoctors()
-    } catch (error) {
-      handleApiError(error, dispatch)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleDeleteClick = (doctor: UserRecord): void => {
-    setSelectedDoctor(doctor)
-    setDialogOpen(true)
-  }
-
-  const handleChangePage = (_: unknown, newPage: number): void => {
-    setPage(newPage)
-  }
-
-  const handleChangeRowsPerPage = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    setRowsPerPage(parseInt(event.target.value, 10))
-    setPage(0)
-  }
-
-  useEffect(() => {
-    const handler = setTimeout(fetchDoctors, 500)
-    return () => clearTimeout(handler)
-  }, [page, rowsPerPage, searchQuery, filterStatus])
+  const doctorColumns: DataTableColumn<Doctor>[] = [
+    {
+      key: "name",
+      label: "Name",
+      render: (doctor) => (
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Avatar sx={{ width: 32, height: 32, fontSize: 13 }}>
+            {doctor.first_name[0]}
+            {doctor.last_name[0]}
+          </Avatar>
+          <Typography variant="body2" fontWeight={500}>
+            {doctor.first_name} {doctor.last_name}
+          </Typography>
+        </Stack>
+      ),
+    },
+    {
+      key: "email",
+      label: "Email",
+      render: (doctor) => doctor.email,
+    },
+    {
+      key: "phone",
+      label: "Phone",
+      render: (doctor) => doctor.phone_no,
+    },
+    {
+      key: "status",
+      label: "Status",
+      render: (doctor) => {
+        const isActive = doctor.status === "active"
+        return (
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Switch
+              size="small"
+              checked={isActive}
+              disabled={pendingDoctorId === doctor.id}
+              onChange={(e) => handleToggleStatus(doctor, e.target.checked)}
+              slotProps={{
+                input: {
+                  "aria-label": `Set ${doctor.first_name} ${doctor.last_name} ${isActive ? "inactive" : "active"}`,
+                },
+              }}
+            />
+            <Typography variant="body2" color={isActive ? "success.main" : "text.secondary"}>
+              {isActive ? "Active" : "Inactive"}
+            </Typography>
+          </Stack>
+        )
+      },
+    },
+    {
+      key: "actions",
+      label: "",
+      align: "right",
+      render: (doctor) => (
+        <Stack direction="row" spacing={1} justifyContent="flex-end">
+          <IconButton
+            component={Link}
+            href={`/admin/doctors/${doctor.id}/edit`}
+            aria-label={`Edit ${doctor.first_name} ${doctor.last_name}`}
+            size="small"
+            sx={(theme) => ({
+              bgcolor: alpha(theme.palette.primary.main, 0.1),
+              color: theme.palette.primary.main,
+              "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.2) },
+              borderRadius: "50%",
+            })}
+          >
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+          <IconButton
+            size="small"
+            aria-label={`Delete ${doctor.first_name} ${doctor.last_name}`}
+            onClick={() => handleDeleteClick(doctor)}
+            sx={(theme) => ({
+              bgcolor: alpha(theme.palette.error.main, 0.1),
+              color: theme.palette.error.main,
+              "&:hover": { bgcolor: alpha(theme.palette.error.main, 0.2) },
+              borderRadius: "50%",
+            })}
+          >
+            <DeleteOutlineIcon fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ]
 
   return (
-    <Container>
-      <Stack justifyContent="space-between" alignItems="center" direction="row">
-        <Typography variant="h4" fontWeight="bold">
-          Doctors
-        </Typography>
-        <Link href="/admin/doctors/create">
-          <CustomButton text="Add Doctor" icon={Add} />
-        </Link>
-      </Stack>
-
-      <Grid container spacing={2} mt={2} justifyContent="flex-start" alignItems="flex-start">
-        <TextField
-          label="Search doctor"
-          variant="outlined"
-          size="small"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
-        <FormControl variant="outlined" size="small" sx={{ minWidth: 210 }}>
-          <InputLabel>Status</InputLabel>
-          <Select
-            label="Status"
-            value={filterStatus}
-            onChange={(e: SelectChangeEvent) => setFilterStatus(e.target.value)}
+    <Box>
+      <PageHeader
+        title="Doctors"
+        subtitle="Manage your doctors"
+        actions={
+          <Button
+            component={Link}
+            href="/admin/doctors/create"
+            variant="contained"
+            startIcon={<AddIcon />}
           >
-            <MenuItem value="all">All</MenuItem>
-            <MenuItem value="active">Active</MenuItem>
-            <MenuItem value="deactive">Deactive</MenuItem>
-          </Select>
-        </FormControl>
-      </Grid>
-
-      <Paper
-        sx={{
-          width: "100%",
-          overflow: "hidden",
-          boxShadow: "none",
-          marginTop: 4,
-          border: "1px solid lightgray",
-        }}
-      >
-        <TableContainer sx={{ height: "calc(100vh - 300px)" }}>
-          <Table stickyHeader>
-            <TableHead>
-              <TableRow>
-                {tableHead.map((head) => (
-                  <TableCell key={head} align={head === "Actions" ? "center" : "left"}>
-                    {head}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <CircularProgress />
-                  </TableCell>
-                </TableRow>
-              ) : doctors?.details?.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={tableHead.length} align="center">
-                    <Typography variant="body1" color="textSecondary">
-                      No Doctors found.
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                doctors?.details?.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>{row.first_name}</TableCell>
-                    <TableCell>{row.last_name}</TableCell>
-                    <TableCell>{row.email}</TableCell>
-                    <TableCell>{row.phone_no}</TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      {moment(row.created_at).format("DD-MM-YYYY")}
-                    </TableCell>
-                    <TableCell>
-                      <Tooltip title={row.status} arrow>
-                        <Switch
-                          checked={row.status === "active"}
-                          onChange={() => handleToggleStatus(row)}
-                        />
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell>
-                      <Stack direction="row" spacing={1} justifyContent="center">
-                        <Tooltip title="Edit" arrow>
-                          <Link href={`doctors/update/${row.id}`}>
-                            <IconButton>
-                              <Edit />
-                            </IconButton>
-                          </Link>
-                        </Tooltip>
-                        <Tooltip title="Delete" arrow>
-                          <IconButton
-                            onClick={() => handleDeleteClick(row)}
-                            sx={{
-                              backgroundColor: "secondary.light",
-                              "&:hover": { backgroundColor: "primary.light", color: "white" },
-                            }}
-                          >
-                            <Delete />
-                          </IconButton>
-                        </Tooltip>
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-        <TablePagination
-          rowsPerPageOptions={[5, 10, 20]}
-          component="div"
-          count={doctors?.extra?.totalItems ?? 0}
-          rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={handleChangePage}
-          onRowsPerPageChange={handleChangeRowsPerPage}
-        />
-      </Paper>
-
-      {/* Alert Dialog */}
-      <AlertDialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        onConfirm={handleConfirmDelete}
-        title="Delete Doctor"
-        content={`Are you sure you want to delete Dr. ${selectedDoctor?.first_name} ${selectedDoctor?.last_name}?`}
+            Add Doctor
+          </Button>
+        }
       />
-    </Container>
+
+      <DoctorFilters
+        search={searchInput}
+        onSearchChange={handleSearchChange}
+        status={status}
+        onStatusChange={handleStatusChange}
+      />
+
+      {isError && (
+        <Alert severity="error" sx={{ mb: 2.5 }}>
+          Couldn&apos;t load doctors. Please try again.
+        </Alert>
+      )}
+
+      <DataTable
+        columns={doctorColumns}
+        rows={data?.doctors ?? []}
+        rowKey={(doctor) => doctor.id}
+        isLoading={isFetching}
+        emptyMessage="No doctors found"
+        pagination={{
+          page,
+          perPage,
+          totalItems: data?.meta.totalItems ?? 0,
+          onPageChange: setPage,
+          onPerPageChange: (newPerPage) => {
+            setPerPage(newPerPage)
+            setPage(1)
+          },
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!confirmAction}
+        title={
+          confirmAction?.type === "delete"
+            ? `Delete Dr. ${confirmAction.doctor.first_name} ${confirmAction.doctor.last_name}?`
+            : `Deactivate Dr. ${confirmAction?.doctor.first_name ?? ""} ${confirmAction?.doctor.last_name ?? ""}?`
+        }
+        description={
+          confirmAction?.type === "delete"
+            ? "This will permanently remove this doctor and cannot be undone."
+            : "They will no longer be able to log in or access patient records."
+        }
+        confirmLabel={confirmAction?.type === "delete" ? "Delete" : "Deactivate"}
+        confirmColor="error"
+        isLoading={confirmAction?.type === "delete" ? isDeleting : isStatusUpdating}
+        onConfirm={handleConfirm}
+        onCancel={() => setConfirmAction(null)}
+      />
+    </Box>
   )
 }
 
-export default page
+export default DoctorsPage
